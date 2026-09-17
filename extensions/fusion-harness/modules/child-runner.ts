@@ -182,18 +182,35 @@ export function runChild(opts: {
 			} else if (event.type === "tool_execution_end") {
 				// TPS: tool time is NOT response time — the next provider segment starts here.
 				run.tpsSegmentStart = performance.now();
-			} else if (event.type === "message_update" && event.message?.role === "assistant") {
-				let t = "";
-				let think = "";
-				for (const part of event.message.content ?? []) {
-					if (part.type === "text" && part.text) t += part.text;
-					else if (part.type === "thinking" && part.thinking) think += part.thinking;
-				}
-				if (t) run.streamText = t;
+			} else if (event.type === "message_update") {
 				// Streaming the reasoning is what makes a long opening turn look ALIVE: an agent
 				// at xhigh on a big session can think for minutes before its first token of text,
 				// and rendering nothing made it read as hung.
-				if (think) run.streamThinking = think;
+				//
+				// pi >= 0.85 no longer ships the partial `message` on message_update; it forwards
+				// the pi-ai AssistantMessageEvent instead (`assistantMessageEvent`), where text and
+				// reasoning arrive as `*_delta` pieces. Accumulate those. Older pi sent the whole
+				// partial message each time — keep that path as a fallback.
+				const ame = event.assistantMessageEvent;
+				if (ame && typeof ame.type === "string") {
+					if (ame.type === "start") {
+						run.streamText = "";
+						run.streamThinking = "";
+					} else if (ame.type === "text_delta" && typeof ame.delta === "string") {
+						run.streamText += ame.delta;
+					} else if (ame.type === "thinking_delta" && typeof ame.delta === "string") {
+						run.streamThinking += ame.delta;
+					}
+				} else if (event.message?.role === "assistant") {
+					let t = "";
+					let think = "";
+					for (const part of event.message.content ?? []) {
+						if (part.type === "text" && part.text) t += part.text;
+						else if (part.type === "thinking" && part.thinking) think += part.thinking;
+					}
+					if (t) run.streamText = t;
+					if (think) run.streamThinking = think;
+				}
 			}
 		};
 
