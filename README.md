@@ -195,7 +195,7 @@ After the sole-writer FUSION agent finishes:
 
 1. The exact result is saved to `fused.md` and `fusion-context.md`.
 2. The fused panel enters the Main host context. Results above the panel limit are split into one visible head plus complete hidden continuation messages, so raw Main retains every byte.
-3. Every slot receives the complete result in a no-tools turn.
+3. Every slot receives the complete result in a tool-less turn (one harmless `ls` stays in the allowlist: `--no-tools` sends `tools: []`, which vLLM rejects with HTTP 400).
 4. Each must reply exactly `ACK FUSION <run-id>`; malformed ACKs retry once.
 5. `acks/<slot>.md` and `summary.json` record status plus the common SHA-256 hash.
 6. The fused result remains visible if ACKs fail, but the run is marked context-sync incomplete.

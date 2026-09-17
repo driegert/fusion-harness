@@ -39,6 +39,10 @@ export const FULL_TOOLS = `${LOCAL_READONLY_TOOLS},bash,edit,write,${RESEARCH_TO
 // turn holds the same toolset while the run's single gate repair is unused (a GATE DEFECT
 // diagnosis may rewrite the gate at that one path), then drops to LOCAL_READONLY_TOOLS.
 export const VALIDATOR_TOOLS = "read,grep,find,ls,write";
+// The ACK turn wants NO tools, but pi's --no-tools sends `tools: []` and vLLM rejects an
+// empty array with HTTP 400 (llama.cpp tolerates it). One harmless read-only tool keeps the
+// request valid on every backend; the ack check still requires zero tool calls.
+export const ACK_TOOLS = "ls";
 
 // ═══ Shared limits ═══════════════════════════════════════════════════════════
 

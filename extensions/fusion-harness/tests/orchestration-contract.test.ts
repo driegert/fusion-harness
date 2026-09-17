@@ -33,11 +33,12 @@ describe("orchestration contracts", () => {
     expect(source).not.toContain('registerCommand("fh-fusion-only"');
   });
 
-  test("fusion has read-only sources, one full-tool fuser, and no-tools ACKs", () => {
+  test("fusion has read-only sources, one full-tool fuser, and tool-less ACKs (ACK_TOOLS: vLLM rejects an empty tools array)", () => {
     expect(source).toContain("prompt: workerPrompt(slot, stack, prompt)");
     expect(source).toContain("tools: READONLY_TOOLS");
     expect(source).toContain('SYSTEM_PROMPT_FUSION.md');
-    expect(source).toContain('tools: "none"');
+    expect(source).toContain("tools: ACK_TOOLS");
+    expect(source).not.toContain('tools: "none"'); // --no-tools => tools: [] => HTTP 400 on vLLM
     expect(source).toContain('splitUtf8(fuser.text, 80_000)');
     expect(source).toContain('display: false');
     expect(source).toContain("ACK FUSION ${runId}");

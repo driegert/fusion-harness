@@ -22,6 +22,7 @@ import {
 } from "./prompt-library.ts";
 import {
 	CUSTOM_TYPE,
+	ACK_TOOLS,
 	FULL_TOOLS,
 	newRun,
 	READONLY_TOOLS,
@@ -139,13 +140,13 @@ export function registerFusionCommand(pi: ExtensionAPI, h: HarnessDeps): void {
 					const ackRun = h.newSlotRun(slot);
 					const sourceInitial = initialSpawns.get(slot.id)!;
 					const identity = slot.primary ? h.slotInitialSpawn(slot, ctx, path.join(artifactsDir, "acks", slot.id)) : h.slotNextSpawn(slot, sourceRun, sourceInitial, ctx);
-					await runChild({ run: ackRun, prompt: ackSpec.prompt, systemPrompt: slot.systemPrompt, appendSystemPrompts: slot.appendSystemPrompts, tools: "none", thinking: slot.thinking, ...identity, cwd: ctx.cwd, timeoutMs: h.childTimeoutMs(), signal: stopper.signal });
+					await runChild({ run: ackRun, prompt: ackSpec.prompt, systemPrompt: slot.systemPrompt, appendSystemPrompts: slot.appendSystemPrompts, tools: ACK_TOOLS, thinking: slot.thinking, ...identity, cwd: ctx.cwd, timeoutMs: h.childTimeoutMs(), signal: stopper.signal });
 					let finalRun = ackRun;
 					const expected = `ACK FUSION ${runId}`;
 					if (!runOk(finalRun) || finalRun.text.trim() !== expected) {
 						const retry = h.newSlotRun(slot);
 						const retryIdentity: SpawnIdentity = finalRun.sessionRef ? { sessionDir: identity.sessionDir, resume: finalRun.sessionRef } : identity;
-						await runChild({ run: retry, prompt: ackSpec.prompt, systemPrompt: slot.systemPrompt, appendSystemPrompts: slot.appendSystemPrompts, tools: "none", thinking: slot.thinking, ...retryIdentity, cwd: ctx.cwd, timeoutMs: h.childTimeoutMs(), signal: stopper.signal });
+						await runChild({ run: retry, prompt: ackSpec.prompt, systemPrompt: slot.systemPrompt, appendSystemPrompts: slot.appendSystemPrompts, tools: ACK_TOOLS, thinking: slot.thinking, ...retryIdentity, cwd: ctx.cwd, timeoutMs: h.childTimeoutMs(), signal: stopper.signal });
 						finalRun = retry;
 					}
 					// Both attempts spent real tokens; the FINAL one carries the slot's post-sync
