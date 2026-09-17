@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { performance } from "node:perf_hooks";
+import { researchSpawnPlan } from "./research-surface.ts";
 import { briefArg, runOk, type AgentRun } from "./runtime.ts";
 
 const KILL_GRACE_MS = 5_000; // SIGTERM → SIGKILL escalation window
@@ -52,8 +53,10 @@ export function runChild(opts: {
 }): Promise<AgentRun> {
 	const run = opts.run;
 	run.thinking = opts.thinking;
-	// Clean-room spawn: children never load skills, extensions (recursion guard), or
-	// context files — their entire contract comes from the harness's prompt files.
+	// Clean-room spawn: children never load skills, discovered extensions (recursion
+	// guard), or context files — their entire contract comes from the harness's prompt
+	// files. The research surface (web search, page reader, scoped MCP) is the one
+	// exception, loaded by explicit `-e` path only when the allowlist asks for it.
 	const args: string[] = [
 		"--mode",
 		"json",
@@ -79,8 +82,16 @@ export function runChild(opts: {
 	for (const append of opts.appendSystemPrompts ?? []) {
 		if (append.trim()) args.push("--append-system-prompt", append);
 	}
+	const env: NodeJS.ProcessEnv = { ...process.env, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1" };
+	// "none" is kept for completeness but no command uses it: --no-tools sends `tools: []`,
+	// which vLLM rejects (HTTP 400). Tool-less turns pass ACK_TOOLS instead.
 	if (opts.tools === "none") args.push("--no-tools");
-	else args.push("--tools", opts.tools);
+	else {
+		const plan = researchSpawnPlan(opts.tools);
+		args.push(...plan.args);
+		Object.assign(env, plan.env);
+		args.push("--tools", plan.tools);
+	}
 	args.push(opts.prompt);
 
 	return new Promise<AgentRun>((resolve) => {
@@ -230,8 +241,8 @@ export function runChild(opts: {
 			shell: false,
 			detached: process.platform !== "win32", // own process group so cancellation reaches tool/bash descendants
 			stdio: ["ignore", "pipe", "pipe"],
-			// Children still make their real model API calls — this only skips startup chores.
-			env: { ...process.env, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1" },
+			// Children still make their real model API calls — PI_OFFLINE only skips startup chores.
+			env,
 		});
 
 		// Line-buffer stdout: events arrive one JSON object per line, possibly split across chunks.

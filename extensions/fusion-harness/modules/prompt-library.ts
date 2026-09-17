@@ -280,7 +280,7 @@ export function collabExecutePrompt(slot: ModelSlot, prompt: string, task: Colla
 		TASK_DESCRIPTION: task.description,
 		TASK_OUTPUTS: task.outputs.length ? task.outputs.map((output) => `- ${output}`).join("\n") : "- concrete task report",
 		HANDOFF: truncateChars(handoff || "No upstream reports; inspect the current project state.", HANDOFF_MAX),
-		MODE_CONTRACT: task.mode === "read" ? "READ-ONLY TASK: use read/grep/find/ls only; do not mutate the project." : "WRITE TASK: you hold the harness's sole writer token. Full tools are enabled, and no other writer is active.",
+		MODE_CONTRACT: task.mode === "read" ? "READ-ONLY TASK: use read/grep/find/ls on the project, plus web_search/read_url/mcp for outside evidence when present in your tool list; do not mutate the project." : "WRITE TASK: you hold the harness's sole writer token. Full tools are enabled, and no other writer is active.",
 		PROMPT: prompt,
 	});
 }

@@ -11,15 +11,33 @@ import type { HexColor, ModelSlot, ModelStack, Thinking } from "./model-stack.ts
 
 // ═══ Tool allowlists ═════════════════════════════════════════════════════════
 
-export const READONLY_TOOLS = "read,grep,find,ls"; // parallel agents share a cwd — concurrent writers would collide
-export const FULL_TOOLS = "read,grep,find,ls,bash,edit,write"; // sequential agents (builder, fuser) act freely
+// Research surface: host pi extensions that reach OUT (web search, page reader, MCP proxy)
+// without touching the checkout. Each entry maps the tool name a child sees to the entry
+// file loaded via `-e`; research-surface.ts drops any whose file is missing on this host.
+//   web_search — Parallel first, Google via Serper on error/zero hits (triplestuffed MCP);
+//                registers only under PI_SUBAGENT=true, which child-runner sets
+//   read_url   — Crawl4AI stealth, then Byparr for bot-challenge pages (triplestuffed MCP)
+//   mcp        — pi-mcp-adapter proxy, scoped to RESEARCH_MCP_SERVERS only
+export const RESEARCH_TOOL_ENTRIES: ReadonlyArray<{ tool: string; entry: string }> = [
+	{ tool: "web_search", entry: "extensions/web-search/src/index.ts" },
+	{ tool: "read_url", entry: "extensions/crawl4ai-reader/src/index.ts" },
+	{ tool: "mcp", entry: "npm/node_modules/pi-mcp-adapter/index.ts" },
+];
+export const RESEARCH_TOOLS = RESEARCH_TOOL_ENTRIES.map((e) => e.tool).join(",");
+// Servers copied from the host's ~/.pi/agent/mcp.json into the child's EXCLUSIVE config.
+// Everything else there (email, calendar, vikunja, playwright, …) stays invisible to children.
+export const RESEARCH_MCP_SERVERS: ReadonlyArray<string> = ["arxiv-mcp-server", "openalex"];
+
+export const LOCAL_READONLY_TOOLS = "read,grep,find,ls"; // project eyes only — no outward reach (validator/triage turns)
+export const READONLY_TOOLS = `${LOCAL_READONLY_TOOLS},${RESEARCH_TOOLS}`; // parallel agents share a cwd — concurrent writers would collide
+export const FULL_TOOLS = `${LOCAL_READONLY_TOOLS},bash,edit,write,${RESEARCH_TOOLS}`; // sequential agents (builder, fuser) act freely
 // The VALIDATOR reads the project read-only but must WRITE its gate straight to disk:
 // piping a gate through a fenced code block truncates it at the first embedded ``` (a
 // gate that greps for markdown fences contains one), so the script is written, not pasted.
 // `write` is scoped to the run's gate path by the VALIDATOR's system prompt — it still
 // never touches the project, and it gets no `edit`/`bash` to mutate one with. The TRIAGE
 // turn holds the same toolset while the run's single gate repair is unused (a GATE DEFECT
-// diagnosis may rewrite the gate at that one path), then drops to READONLY_TOOLS.
+// diagnosis may rewrite the gate at that one path), then drops to LOCAL_READONLY_TOOLS.
 export const VALIDATOR_TOOLS = "read,grep,find,ls,write";
 
 // ═══ Shared limits ═══════════════════════════════════════════════════════════

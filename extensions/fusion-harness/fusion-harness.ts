@@ -49,6 +49,7 @@ import { registerAutoValidateCommand, registerCollaborateCommand } from "./modul
 import { registerFusionCommand } from "./modules/cmd-fusion.ts";
 import { registerReadonlyCommands } from "./modules/cmd-readonly.ts";
 import { piInvocation, runChild } from "./modules/child-runner.ts";
+import { researchSurface } from "./modules/research-surface.ts";
 import {
 	cloneStack,
 	loadModelStack,
@@ -963,6 +964,11 @@ export default function (pi: ExtensionAPI) {
 				} catch {
 					mark = theme.fg(ROLE_COLOR.ARCHITECT, "●") + theme.fg("customMessageLabel", "  +  ") + theme.fg(ROLE_COLOR.BUILDER, "●");
 				}
+				// Which outward tools children can actually load on THIS host — the one
+				// line that says "web/arxiv research is live" (or isn't) before a run.
+				const surface = researchSurface();
+				const reach = [...surface.tools].map((tool) => (tool === "mcp" && surface.mcpServers.length ? `mcp[${surface.mcpServers.join(", ")}]` : tool));
+				const reachLine = reach.length ? `research: ${reach.join(" · ")}` : "research: none (project-local tools only)";
 				// One blank line between every element — equal vertical rhythm.
 				return [
 					"",
@@ -971,6 +977,8 @@ export default function (pi: ExtensionAPI) {
 					theme.fg("customMessageLabel", center("Combine Your Compute")),
 					"",
 					center(mark),
+					"",
+					theme.fg(surface.missing.length ? "warning" : "customMessageLabel", center(reachLine)),
 					"",
 				];
 			}),
@@ -981,6 +989,8 @@ export default function (pi: ExtensionAPI) {
 		pi.on("session_start", async (ev: any, ctx: any) => {
 			if (ctx.mode !== "tui" || ev?.reason !== "startup") return;
 			pi.appendEntry(BOOT_TYPE);
+			const missing = researchSurface().missing;
+			if (missing.length) ctx.ui.notify(`fusion-harness: research surface partial — ${missing.join("; ")}`, "warning");
 		});
 	}
 

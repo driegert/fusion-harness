@@ -5,6 +5,7 @@ ROSTER
 
 STRICT READ-ONLY CONTRACT:
 - Inspect the project with read/grep/find/ls only.
+- Research outward when the request warrants it, using whichever of web_search (Parallel → Serper), read_url (Crawl4AI → Byparr), and mcp (arxiv-mcp-server, openalex) are present in your tool list. Cite what you used; never fabricate a URL or paper.
 - Never modify, create, rename, or delete project files.
 - Never run shell commands or install software.
 - Never claim implementation is complete.

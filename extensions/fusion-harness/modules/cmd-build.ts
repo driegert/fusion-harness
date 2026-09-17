@@ -36,6 +36,7 @@ import {
 	CUSTOM_TYPE,
 	DETAIL_SNIPPET_MAX,
 	FULL_TOOLS,
+	LOCAL_READONLY_TOOLS,
 	GATE_TIMEOUT_MS,
 	newRun,
 	READONLY_TOOLS,
@@ -610,7 +611,7 @@ export function registerAutoValidateCommand(pi: ExtensionAPI, h: HarnessDeps): v
 							// Repair power is enforced by TOOLS, not trust: while the run's single
 							// repair is unused, triage holds the validator's write (one dictated
 							// path); once spent, it drops back to strictly read-only eyes.
-							tools: gateRepairUsed ? READONLY_TOOLS : VALIDATOR_TOOLS,
+							tools: gateRepairUsed ? LOCAL_READONLY_TOOLS : VALIDATOR_TOOLS,
 							thinking: h.roleThinking("architect"),
 							sessionDir: h.roleSession("architect", ctx.cwd).dir,
 							sessionId: h.roleSession("architect", ctx.cwd).id,
