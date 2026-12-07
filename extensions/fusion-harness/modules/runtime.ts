@@ -24,9 +24,12 @@ export const RESEARCH_TOOL_ENTRIES: ReadonlyArray<{ tool: string; entry: string 
 	{ tool: "mcp", entry: "npm/node_modules/pi-mcp-adapter/index.ts" },
 ];
 export const RESEARCH_TOOLS = RESEARCH_TOOL_ENTRIES.map((e) => e.tool).join(",");
-// Servers copied from the host's ~/.pi/agent/mcp.json into the child's EXCLUSIVE config.
+// The host's MCP catalog under the pi agent dir — the file mcp-scope.ts reads. Not pi's
+// native mcp.json, which pi loads into every process and the host keeps absent.
+export const MCP_CATALOG_NAME = "mcp-servers.json";
+// Servers (by catalog key) copied from the host catalog into the child's EXCLUSIVE config.
 // Everything else there (email, calendar, vikunja, playwright, …) stays invisible to children.
-export const RESEARCH_MCP_SERVERS: ReadonlyArray<string> = ["arxiv-mcp-server", "openalex"];
+export const RESEARCH_MCP_SERVERS: ReadonlyArray<string> = ["arxiv", "openalex"];
 
 export const LOCAL_READONLY_TOOLS = "read,grep,find,ls"; // project eyes only — no outward reach (validator/triage turns)
 export const READONLY_TOOLS = `${LOCAL_READONLY_TOOLS},${RESEARCH_TOOLS}`; // parallel agents share a cwd — concurrent writers would collide

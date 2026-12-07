@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writ
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pruneAllowlist, researchSpawnPlan, researchSurface, wantsResearch } from "../modules/research-surface.ts";
-import { FULL_TOOLS, LOCAL_READONLY_TOOLS, READONLY_TOOLS, RESEARCH_MCP_SERVERS, VALIDATOR_TOOLS } from "../modules/runtime.ts";
+import { FULL_TOOLS, MCP_CATALOG_NAME, LOCAL_READONLY_TOOLS, READONLY_TOOLS, RESEARCH_MCP_SERVERS, VALIDATOR_TOOLS } from "../modules/runtime.ts";
 
 const dirs: string[] = [];
 afterEach(() => { while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true }); });
@@ -14,15 +14,15 @@ function fixture(opts: { webSearch?: boolean; readUrl?: boolean; adapter?: boole
   if (opts.webSearch) touch("extensions/web-search/src/index.ts");
   if (opts.readUrl) touch("extensions/crawl4ai-reader/src/index.ts");
   if (opts.adapter) touch("npm/node_modules/pi-mcp-adapter/index.ts");
-  if (opts.mcp === "invalid") writeFileSync(join(dir, "mcp.json"), "{not json");
-  else if (opts.mcp) writeFileSync(join(dir, "mcp.json"), JSON.stringify({ mcpServers: opts.mcp }));
+  if (opts.mcp === "invalid") writeFileSync(join(dir, MCP_CATALOG_NAME), "{not json");
+  else if (opts.mcp) writeFileSync(join(dir, MCP_CATALOG_NAME), JSON.stringify({ mcpServers: opts.mcp }));
   return dir;
 }
 
 describe("research surface", () => {
   test("full host: every tool loads and the MCP config is scoped to research servers only", () => {
     const dir = fixture({ webSearch: true, readUrl: true, adapter: true, mcp: {
-      "arxiv-mcp-server": { command: "uv", args: ["tool", "run", "arxiv-mcp-server"] },
+      arxiv: { command: "uv", args: ["tool", "run", "arxiv-mcp-server"] },
       openalex: { command: "openalex-research-mcp" },
       "email-parser": { url: "http://triplestuffed:8251/mcp" },
       playwright: { command: "playwright-mcp" },
@@ -49,7 +49,7 @@ describe("research surface", () => {
     expect(wantsResearch(READONLY_TOOLS, s)).toBe(false);
   });
 
-  test("adapter present but no research servers in mcp.json: mcp is dropped, web tools stay", () => {
+  test("adapter present but no research servers in the catalog: mcp is dropped, web tools stay", () => {
     const dir = fixture({ webSearch: true, adapter: true, mcp: { playwright: { command: "playwright-mcp" } } });
     const s = researchSurface(dir);
     expect([...s.tools]).toEqual(["web_search"]);
@@ -59,7 +59,7 @@ describe("research surface", () => {
     expect(wantsResearch(pruneAllowlist(READONLY_TOOLS, s), s)).toBe(true);
   });
 
-  test("unreadable mcp.json is reported, not thrown", () => {
+  test("unreadable catalog is reported, not thrown", () => {
     const dir = fixture({ adapter: true, mcp: "invalid" });
     const s = researchSurface(dir);
     expect(s.tools.has("mcp")).toBe(false);
@@ -80,7 +80,7 @@ describe("research surface", () => {
   test("valid-but-wrong JSON (null, array, no mcpServers) degrades to no servers", () => {
     for (const body of ["null", "[]", "{\"servers\":{}}", "{\"mcpServers\":[]}"]) {
       const dir = fixture({ adapter: true });
-      writeFileSync(join(dir, "mcp.json"), body);
+      writeFileSync(join(dir, MCP_CATALOG_NAME), body);
       const s = researchSurface(dir);
       expect(s.tools.has("mcp")).toBe(false);
       expect(s.mcpConfigPath).toBeUndefined();
@@ -103,8 +103,49 @@ describe("research surface", () => {
   });
 });
 
+describe("dotenv secrets", () => {
+  const VAR = "FH_TEST_OPENALEX_KEY";
+  afterEach(() => { delete process.env[VAR]; });
+  const setup = (dotenvBody: string | null) => {
+    const dir = fixture({ adapter: true, mcp: {
+      openalex: { command: "openalex-research-mcp", env: { OPENALEX_API_KEY: `\${${VAR}}`, PAGE: "5" } },
+      email: { url: "http://x/mcp", headers: { Authorization: "Bearer ${FH_TEST_EMAIL_TOKEN}" } },
+    } });
+    const dotenv = join(dir, "test.env");
+    if (dotenvBody !== null) writeFileSync(dotenv, dotenvBody);
+    return { dir, dotenv };
+  };
+
+  test("a var the host env lacks is filled from the dotenv into the child env, never the scoped file", () => {
+    const { dir, dotenv } = setup(`export ${VAR}="sekrit"\nFH_TEST_EMAIL_TOKEN=other\nUNRELATED=x\n`);
+    const s = researchSurface(dir, dotenv);
+    expect(s.secretEnv).toEqual({ [VAR]: "sekrit" }); // only vars the research servers reference
+    expect(s.missing.filter((m) => /OPENALEX|FH_TEST|secret|dotenv/i.test(m))).toEqual([]);
+    const written = readFileSync(s.mcpConfigPath!, "utf8");
+    expect(written).not.toContain("sekrit");
+    expect(JSON.parse(written).mcpServers.openalex.env.OPENALEX_API_KEY).toBe(`\${${VAR}}`);
+    const plan = researchSpawnPlan("mcp", () => s);
+    expect(plan.env[VAR]).toBe("sekrit");
+    expect(plan.env.PI_MCP_CONFIG_MODE).toBe("exclusive");
+  });
+
+  test("the host env wins: a var already set is not overridden from the dotenv", () => {
+    process.env[VAR] = "from-host";
+    const { dir, dotenv } = setup(`${VAR}=from-dotenv\n`);
+    expect(researchSurface(dir, dotenv).secretEnv).toEqual({});
+  });
+
+  test("a var found nowhere stays blank and is not a warning", () => {
+    const { dir, dotenv } = setup(null);
+    const s = researchSurface(dir, dotenv);
+    expect(s.secretEnv).toEqual({});
+    expect(s.missing.filter((m) => /OPENALEX|FH_TEST|secret|dotenv/i.test(m))).toEqual([]);
+    expect(s.mcpServers).toEqual(["openalex"]);
+  });
+});
+
 describe("research spawn plan", () => {
-  const full = () => researchSurface(fixture({ webSearch: true, readUrl: true, adapter: true, mcp: { openalex: { command: "x" }, "arxiv-mcp-server": { command: "y" } } }));
+  const full = () => researchSurface(fixture({ webSearch: true, readUrl: true, adapter: true, mcp: { openalex: { command: "x" }, arxiv: { command: "y" } } }));
 
   test("READONLY and FULL load the surface: -e per extension, --mcp-config, both env flags", () => {
     for (const allow of [READONLY_TOOLS, FULL_TOOLS]) {

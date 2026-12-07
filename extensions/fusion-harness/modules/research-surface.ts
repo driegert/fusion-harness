@@ -13,13 +13,14 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { RESEARCH_MCP_SERVERS, RESEARCH_TOOL_ENTRIES } from "./runtime.ts";
+import { MCP_CATALOG_NAME, RESEARCH_MCP_SERVERS, RESEARCH_TOOL_ENTRIES } from "./runtime.ts";
 
 export interface ResearchSurface {
 	tools: Set<string>; // research tool names actually loadable on this host
 	extensionPaths: string[]; // `-e` targets, one per loadable tool
 	mcpConfigPath?: string; // scoped exclusive config; undefined when the adapter or every server is missing
 	mcpServers: string[]; // servers that made it into mcpConfigPath
+	secretEnv: Record<string, string>; // `${VAR}` values from the dotenv, for the child's env only
 	missing: string[]; // human-readable notes for anything skipped
 }
 
@@ -27,13 +28,47 @@ export function piAgentDir(): string {
 	return process.env.PI_CODING_AGENT_DIR?.trim() || path.join(os.homedir(), ".pi", "agent");
 }
 
+/**
+ * The shared `.env` where the fleet's MCP keys live (unsynced). Same file and override
+ * as ~/.pi/agent/extensions/mcp-scope.ts, which resolves catalog `${VAR}`s from it.
+ */
+export function mcpDotenvPath(): string {
+	return process.env.PI_MCP_DOTENV?.trim() || path.join(os.homedir(), "git_repos", "mcp-tools", ".env");
+}
+
+/** Parse a dotenv file into name → value (quotes stripped, empty values dropped). Missing file → {}. */
+function readDotenv(file: string): Record<string, string> {
+	let text: string;
+	try {
+		text = fs.readFileSync(file, "utf8");
+	} catch {
+		return {};
+	}
+	const out: Record<string, string> = {};
+	for (const line of text.split("\n")) {
+		const m = /^\s*(?:export\s+)?(\w+)\s*=\s*(.*?)\s*$/.exec(line);
+		if (!m || m[1] in out) continue; // first definition wins, as in mcp-scope
+		const value = /^(["'])(.*)\1$/.exec(m[2])?.[2] ?? m[2];
+		if (value) out[m[1]] = value;
+	}
+	return out;
+}
+
+/** Every `${VAR}` name referenced anywhere in a server definition (env, headers, args, url). */
+function referencedVars(value: unknown, into: Set<string> = new Set()): Set<string> {
+	if (typeof value === "string") for (const m of value.matchAll(/\$\{(\w+)\}/g)) into.add(m[1]);
+	else if (Array.isArray(value)) for (const v of value) referencedVars(v, into);
+	else if (isRecord(value)) for (const v of Object.values(value)) referencedVars(v, into);
+	return into;
+}
+
 const cache = new Map<string, ResearchSurface>(); // keyed by agent dir — tests point at fixtures
 
 /** Resolve the loadable research surface for an agent dir (cached per process). */
-export function researchSurface(agentDir: string = piAgentDir()): ResearchSurface {
+export function researchSurface(agentDir: string = piAgentDir(), dotenvPath: string = mcpDotenvPath()): ResearchSurface {
 	const hit = cache.get(agentDir);
 	if (hit) return hit;
-	const surface: ResearchSurface = { tools: new Set(), extensionPaths: [], mcpServers: [], missing: [] };
+	const surface: ResearchSurface = { tools: new Set(), extensionPaths: [], mcpServers: [], secretEnv: {}, missing: [] };
 
 	for (const { tool, entry } of RESEARCH_TOOL_ENTRIES) {
 		const candidate = path.join(agentDir, entry);
@@ -50,6 +85,7 @@ export function researchSurface(agentDir: string = piAgentDir()): ResearchSurfac
 		if (scoped) {
 			surface.mcpConfigPath = scoped.path;
 			surface.mcpServers = scoped.servers;
+			surface.secretEnv = dotenvSecrets(scoped.vars, dotenvPath);
 		} else {
 			// The adapter would load with zero servers — pointless, and the `mcp` tool
 			// would just report an empty catalog. Drop it from the allowlist instead.
@@ -63,12 +99,14 @@ export function researchSurface(agentDir: string = piAgentDir()): ResearchSurfac
 }
 
 /**
- * Filter the host's mcp.json down to RESEARCH_MCP_SERVERS and write it to a temp file.
- * The host file is the single source of truth (command, args, storage paths); this
- * never invents a server definition.
+ * Filter the host's MCP catalog down to RESEARCH_MCP_SERVERS and write it to a temp file.
+ * The catalog is `mcp-servers.json` (what ~/.pi/agent/extensions/mcp-scope.ts reads), NOT
+ * pi's native `mcp.json`: pi loads that one in every process, so the host deliberately
+ * keeps it absent. The catalog is the single source of truth (command, args, storage
+ * paths); this never invents a server definition.
  */
-function scopedMcpConfig(agentDir: string, missing: string[]): { path: string; servers: string[] } | undefined {
-	const hostPath = path.join(agentDir, "mcp.json");
+function scopedMcpConfig(agentDir: string, missing: string[]): { path: string; servers: string[]; vars: Set<string> } | undefined {
+	const hostPath = path.join(agentDir, MCP_CATALOG_NAME);
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(fs.readFileSync(hostPath, "utf8"));
@@ -109,7 +147,23 @@ function scopedMcpConfig(agentDir: string, missing: string[]): { path: string; s
 		missing.push(`mcp: could not write ${filePath} (${error instanceof Error ? error.message : String(error)})`);
 		return undefined;
 	}
-	return { path: filePath, servers: names };
+	return { path: filePath, servers: names, vars: referencedVars(servers) };
+}
+
+/**
+ * The adapter fills a `${VAR}` only from its own process env, blank when unset; mcp-scope
+ * also falls back to the dotenv. Match that for the child: each referenced var the host
+ * env lacks is looked up in the dotenv and handed to the child's env (never written into
+ * the scoped config, so the key lives in one file on disk). A var found nowhere stays
+ * blank, as mcp-scope treats it: an optional secret, not a missing server.
+ */
+function dotenvSecrets(vars: Set<string>, dotenvPath: string): Record<string, string> {
+	const wanted = [...vars].filter((name) => !process.env[name]);
+	if (wanted.length === 0) return {};
+	const dotenv = readDotenv(dotenvPath);
+	const out: Record<string, string> = {};
+	for (const name of wanted) if (dotenv[name]) out[name] = dotenv[name];
+	return out;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -159,8 +213,9 @@ export function researchSpawnPlan(tools: string, resolve: () => ResearchSurface 
 	const env: Record<string, string> = { PI_SUBAGENT: "true" };
 	if (surface.mcpConfigPath) {
 		args.push("--mcp-config", surface.mcpConfigPath);
+		Object.assign(env, surface.secretEnv);
 		// Exclusive: the adapter reads ONLY --mcp-config — no merge with the host's
-		// ~/.pi/agent/mcp.json, so its non-research servers never reach a child.
+		// MCP config layers, so the host's non-research servers never reach a child.
 		env.PI_MCP_CONFIG_MODE = "exclusive";
 	}
 	return { tools: pruned, args, env };
